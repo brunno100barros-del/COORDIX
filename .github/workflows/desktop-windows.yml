@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows:
@@ -71,3 +71,13 @@ jobs:
             testes/comparar-leitores.json
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Publicar o instalador (.exe) numa Release para download direto
+        if: success() && github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = Get-ChildItem out/make/squirrel.windows/x64/*.exe | Select-Object -First 1
+          $tag = "desktop-beta-run${{ github.run_number }}"
+          gh release create $tag $exe.FullName --target ${{ github.sha }} --prerelease --title "COORDIX Desktop (beta) - execução ${{ github.run_number }}" --notes "Instalador gerado automaticamente pelo commit ${{ github.sha }}."
