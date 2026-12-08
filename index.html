@@ -2144,7 +2144,7 @@ function zipStore(files){
   end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cenLen,true);end.setUint32(16,off,true);
   return new Blob([...parts,...cen,new Uint8Array(end.buffer)],{type:"application/zip"});
 }
-function exportBcfTopic(c){
+function bcfTopicFiles(c){
   const enc=new TextEncoder();
   let markup=bcfMarkup(c);                       // gera guid e vpGuid, como na prévia
   const viewpoint=bcfViewpoint(c);
@@ -2152,16 +2152,22 @@ function exportBcfTopic(c){
   let png=null;
   if(snap){const m=/^data:image\/png;base64,(.+)$/.exec(snap);if(m){const bin=atob(m[1]);png=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)png[i]=bin.charCodeAt(i)}}
   if(!png) markup=markup.replace(/\n\s*<Snapshot>snapshot\.png<\/Snapshot>/,"");   // sem snapshot, a referência sairia quebrada
-  const version=`<?xml version="1.0" encoding="UTF-8"?>\n<Version VersionId="2.1" xsi:noNamespaceSchemaLocation="version.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n  <DetailedVersion>2.1</DetailedVersion>\n</Version>`;
-  const files=[{name:"bcf.version",data:enc.encode(version)},
-    {name:`${c.guid}/markup.bcf`,data:enc.encode(markup)},
-    {name:`${c.guid}/${c.vpGuid}.bcfv`,data:enc.encode(viewpoint)}];
+  const files=[{name:`${c.guid}/markup.bcf`,data:enc.encode(markup)},{name:`${c.guid}/${c.vpGuid}.bcfv`,data:enc.encode(viewpoint)}];
   if(png) files.push({name:`${c.guid}/snapshot.png`,data:png});
-  const url=URL.createObjectURL(zipStore(files));
-  const a=document.createElement("a");a.href=url;a.download=`COORDIX-topico-${c.issueIndex}-${c.guid.slice(0,8)}.bcf`;
-  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
-  toast(png?"Tópico exportado (.bcf).":"Tópico exportado (.bcf), sem snapshot.");
+  return {files,snap:!!png};
 }
+function exportBcf(list){
+  const enc=new TextEncoder();
+  const version=`<?xml version="1.0" encoding="UTF-8"?>\n<Version VersionId="2.1" xsi:noNamespaceSchemaLocation="version.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n  <DetailedVersion>2.1</DetailedVersion>\n</Version>`;
+  const files=[{name:"bcf.version",data:enc.encode(version)}];let semSnap=0;
+  for(const c of list){const t=bcfTopicFiles(c);files.push(...t.files);if(!t.snap)semSnap++}
+  const url=URL.createObjectURL(zipStore(files));
+  const nome=list.length===1?`COORDIX-topico-${list[0].issueIndex}-${list[0].guid.slice(0,8)}.bcf`:`COORDIX-BCF-${list.length}-issues-${new Date().toISOString().slice(0,10)}.bcf`;
+  const a=document.createElement("a");a.href=url;a.download=nome;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+  toast((list.length===1?"Tópico exportado":list.length+" tópicos exportados")+" ("+nome+")"+(semSnap?`; ${semSnap} sem snapshot.`:"."));
+}
+function exportBcfTopic(c){exportBcf([c])}
 function viewBcf(){
   const issues=currentClashes().filter(c=>c.state==="validado"&&c.cls!=="FALSO").sort((a,b)=>a.issueIndex-b.issueIndex);
   const fakes=currentClashes().filter(c=>c.cls==="FALSO").length;
@@ -2175,7 +2181,7 @@ function viewBcf(){
         <div class="row">${counts.map(([k,n])=>`<span><span class="chip ${k}">${CLASSES[k].label}</span> <span class="num">${n}</span></span>`).join("")}</div>
         <div style="font-size:13px"><b class="num">${issues.length}</b> issues validados · <span class="muted">${fakes} falsos clashes ficam fora</span></div>
         <div style="font-size:13px" class="muted">Cada tópico leva: GUIDs dos elementos, viewpoint, snapshot, classificação (Priority), responsável (AssignedTo), comentários, pavimento (Labels) e metadados.</div>
-        <div class="row"><button class="btn primary" disabled title="Disponível na próxima etapa">Gerar arquivo .bcf</button><span class="muted" style="font-size:12.5px">A geração do arquivo para o Trimble Connect entra na próxima etapa; este painel de prévia não permite downloads.</span></div>
+        <div class="row"><button class="btn primary" id="bcfExportAll" ${issues.length?"":"disabled"}>Gerar arquivo .bcf</button><span class="muted" style="font-size:12.5px">Baixa um único .bcf com os ${issues.length} issues validados, para importar no Trimble Connect. Para baixar só um tópico, use o botão do painel ao lado.</span></div>
       </div>
       <div class="panel stack"><h2>Tópico</h2>
         ${issues.length?`<select id="bcfSel" aria-label="Issue">${issues.map(c=>`<option value="${esc(c.id)}" ${c===sel?"selected":""}>#${c.issueIndex} · ${esc(c.title)} · ${esc(c.level)} · ${c.cls}</option>`).join("")}</select>
@@ -2240,6 +2246,7 @@ document.addEventListener("click",e=>{
   // issues
   const is=t.closest("[data-issue]");if(is&&!t.closest("select")){S.ui.issueOpen=S.ui.issueOpen===is.dataset.issue?null:is.dataset.issue;renderAll();return}
   // bcf
+  if(t.closest("#bcfExportAll")){const l=currentClashes().filter(x=>x.state==="validado"&&x.cls!=="FALSO").sort((a,b)=>a.issueIndex-b.issueIndex);if(l.length)exportBcf(l);return}
   if(t.closest("#bcfExportTopic")){const c=currentClashes().find(x=>x.id===S.ui.bcfSel&&x.state==="validado"&&x.cls!=="FALSO")||currentClashes().filter(x=>x.state==="validado"&&x.cls!=="FALSO").sort((a,b)=>a.issueIndex-b.issueIndex)[0];if(c)exportBcfTopic(c);return}
   const cp=t.closest("[data-copy]");if(cp){const txt=$("#xml-"+cp.dataset.copy).textContent;navigator.clipboard?.writeText(txt).then(()=>toast("XML copiado."),()=>{const r=document.createRange();r.selectNodeContents($("#xml-"+cp.dataset.copy));const s=getSelection();s.removeAllRanges();s.addRange(r);toast("Texto selecionado — use Ctrl+C.")});return}
 });
