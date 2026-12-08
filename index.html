@@ -2119,6 +2119,49 @@ ${xyz("CameraUpVector",vp.up)}
   </PerspectiveCamera>
 </VisualizationInfo>`;
 }
+/* Exportação de um tópico (pacote .bcf, BCF 2.1). ZIP sem compressão, sem dependências. */
+function crc32(u8){
+  let t=crc32.t;if(!t){t=crc32.t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}}
+  let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=t[(c^u8[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;
+}
+function zipStore(files){
+  const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  const d=new Date(),dt=((d.getFullYear()-1980)<<9|(d.getMonth()+1)<<5|d.getDate())&0xFFFF,tm=(d.getHours()<<11|d.getMinutes()<<5|d.getSeconds()>>1)&0xFFFF;
+  for(const f of files){
+    const name=enc.encode(f.name),data=f.data,crc=crc32(data);
+    const lh=new DataView(new ArrayBuffer(30));
+    lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(8,0,true);lh.setUint16(10,tm,true);lh.setUint16(12,dt,true);
+    lh.setUint32(14,crc,true);lh.setUint32(18,data.length,true);lh.setUint32(22,data.length,true);lh.setUint16(26,name.length,true);lh.setUint16(28,0,true);
+    parts.push(new Uint8Array(lh.buffer),name,data);
+    const ch=new DataView(new ArrayBuffer(46));
+    ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(10,0,true);ch.setUint16(12,tm,true);ch.setUint16(14,dt,true);
+    ch.setUint32(16,crc,true);ch.setUint32(20,data.length,true);ch.setUint32(24,data.length,true);ch.setUint16(28,name.length,true);ch.setUint32(42,off,true);
+    cen.push(new Uint8Array(ch.buffer),name);
+    off+=30+name.length+data.length;
+  }
+  const cenLen=cen.reduce((n,p)=>n+p.length,0);
+  const end=new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cenLen,true);end.setUint32(16,off,true);
+  return new Blob([...parts,...cen,new Uint8Array(end.buffer)],{type:"application/zip"});
+}
+function exportBcfTopic(c){
+  const enc=new TextEncoder();
+  let markup=bcfMarkup(c);                       // gera guid e vpGuid, como na prévia
+  const viewpoint=bcfViewpoint(c);
+  const snap=c.snapshots&&c.snapshots.length?c.snapshots[c.snapshots.length-1]:null;
+  let png=null;
+  if(snap){const m=/^data:image\/png;base64,(.+)$/.exec(snap);if(m){const bin=atob(m[1]);png=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)png[i]=bin.charCodeAt(i)}}
+  if(!png) markup=markup.replace(/\n\s*<Snapshot>snapshot\.png<\/Snapshot>/,"");   // sem snapshot, a referência sairia quebrada
+  const version=`<?xml version="1.0" encoding="UTF-8"?>\n<Version VersionId="2.1" xsi:noNamespaceSchemaLocation="version.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n  <DetailedVersion>2.1</DetailedVersion>\n</Version>`;
+  const files=[{name:"bcf.version",data:enc.encode(version)},
+    {name:`${c.guid}/markup.bcf`,data:enc.encode(markup)},
+    {name:`${c.guid}/${c.vpGuid}.bcfv`,data:enc.encode(viewpoint)}];
+  if(png) files.push({name:`${c.guid}/snapshot.png`,data:png});
+  const url=URL.createObjectURL(zipStore(files));
+  const a=document.createElement("a");a.href=url;a.download=`COORDIX-topico-${c.issueIndex}-${c.guid.slice(0,8)}.bcf`;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+  toast(png?"Tópico exportado (.bcf).":"Tópico exportado (.bcf), sem snapshot.");
+}
 function viewBcf(){
   const issues=currentClashes().filter(c=>c.state==="validado"&&c.cls!=="FALSO").sort((a,b)=>a.issueIndex-b.issueIndex);
   const fakes=currentClashes().filter(c=>c.cls==="FALSO").length;
@@ -2136,7 +2179,8 @@ function viewBcf(){
       </div>
       <div class="panel stack"><h2>Tópico</h2>
         ${issues.length?`<select id="bcfSel" aria-label="Issue">${issues.map(c=>`<option value="${esc(c.id)}" ${c===sel?"selected":""}>#${c.issueIndex} · ${esc(c.title)} · ${esc(c.level)} · ${c.cls}</option>`).join("")}</select>
-        ${sel&&sel.snapshots&&sel.snapshots.length?`<img src="${sel.snapshots[sel.snapshots.length-1]}" alt="snapshot.png" style="max-width:100%;border-radius:6px;border:1px solid var(--line)">`:`<div class="muted" style="font-size:12.5px">Sem snapshot neste issue. Crie um na Revisão.</div>`}`:`<div class="empty">Nenhum issue validado.</div>`}
+        ${sel&&sel.snapshots&&sel.snapshots.length?`<img src="${sel.snapshots[sel.snapshots.length-1]}" alt="snapshot.png" style="max-width:100%;border-radius:6px;border:1px solid var(--line)">`:`<div class="muted" style="font-size:12.5px">Sem snapshot neste issue. Crie um na Revisão.</div>`}
+        <div class="row"><button class="btn primary" id="bcfExportTopic">Exportar tópico (.bcf)</button></div>`:`<div class="empty">Nenhum issue validado.</div>`}
       </div>
     </div>
     ${sel?`<div class="panel stack"><div class="row" style="justify-content:space-between"><h2>markup.bcf</h2><button class="btn small" data-copy="mk">Copiar XML</button></div><pre class="xml" id="xml-mk">${esc(bcfMarkup(sel))}</pre></div>
@@ -2196,6 +2240,7 @@ document.addEventListener("click",e=>{
   // issues
   const is=t.closest("[data-issue]");if(is&&!t.closest("select")){S.ui.issueOpen=S.ui.issueOpen===is.dataset.issue?null:is.dataset.issue;renderAll();return}
   // bcf
+  if(t.closest("#bcfExportTopic")){const c=currentClashes().find(x=>x.id===S.ui.bcfSel&&x.state==="validado"&&x.cls!=="FALSO")||currentClashes().filter(x=>x.state==="validado"&&x.cls!=="FALSO").sort((a,b)=>a.issueIndex-b.issueIndex)[0];if(c)exportBcfTopic(c);return}
   const cp=t.closest("[data-copy]");if(cp){const txt=$("#xml-"+cp.dataset.copy).textContent;navigator.clipboard?.writeText(txt).then(()=>toast("XML copiado."),()=>{const r=document.createRange();r.selectNodeContents($("#xml-"+cp.dataset.copy));const s=getSelection();s.removeAllRanges();s.addRange(r);toast("Texto selecionado — use Ctrl+C.")});return}
 });
 document.addEventListener("change",e=>{
